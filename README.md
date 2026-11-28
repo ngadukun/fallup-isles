@@ -3,6 +3,7 @@
 [![Make Minecraft entry](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/c/make-minecraft-01)
 [![Entry rank](https://make.fun/badge/make-minecraft-01/ngadukun/fallup-isles/rank.svg)](https://make.fun/c/make-minecraft-01)
 [![Entry reward](https://make.fun/badge/make-minecraft-01/ngadukun/fallup-isles/reward.svg)](https://make.fun/c/make-minecraft-01)
+Built for the [Make Minecraft bounty](https://make.fun/bounty/make-minecraft-01) on make.fun.
 
 A first-person voxel sandbox that runs entirely in the browser. You explore a floating
 island in a warm daytime sky, and the same land hangs upside-down above it, mirrored
