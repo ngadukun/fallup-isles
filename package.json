@@ -1,0 +1,14 @@
+{
+  "name": "fallup-isles",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Fallup Isles: a first-person voxel game with a gravity-flipping twin isle.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node main.ts"
+  }
+}

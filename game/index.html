@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Fallup Isles: a first-person voxel sandbox with a gravity-flipping twin island.">
+<title>Fallup Isles</title>
+<style>
+  :root {
+    --ink: #f7f2e4;
+    --gold: #ffc94a;
+    --panel: rgba(20, 27, 38, 0.82);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #9ec6e8;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    user-select: none;
+  }
+  #game {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+  #crosshair {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    margin: -9px 0 0 -9px;
+    pointer-events: none;
+    opacity: 0;
+  }
+  #crosshair::before,
+  #crosshair::after {
+    content: "";
+    position: absolute;
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+  }
+  #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+  #hud.visible ~ #crosshair { opacity: 1; }
+
+  #hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  #hud.visible { opacity: 1; }
+  .topbar {
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 14px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(10, 20, 35, 0.35);
+    backdrop-filter: blur(6px);
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 104px;
+    padding: 0 6px;
+  }
+  .stat + .stat { border-left: 1px solid rgba(255, 255, 255, 0.14); padding-left: 18px; }
+  .label {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #b9c8d8;
+  }
+  #shard-count, #timer, #gravity {
+    font-size: 20px;
+    font-weight: 700;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  #shard-count { color: var(--gold); }
+  #shard-count.full { text-shadow: 0 0 12px rgba(255, 201, 74, 0.9); }
+  #timer.urgent { color: #ff8f6a; }
+  #gravity.flipped { color: #9fe4ff; }
+
+  #hotbar {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    box-shadow: 0 10px 26px rgba(10, 20, 35, 0.35);
+  }
+  .slot {
+    position: relative;
+    width: 64px;
+    height: 62px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 2px solid transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+  }
+  .slot.active {
+    border-color: var(--gold);
+    background: rgba(255, 201, 74, 0.14);
+    box-shadow: 0 0 14px rgba(255, 201, 74, 0.35);
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+  }
+  .slot-key {
+    position: absolute;
+    top: 3px;
+    right: 6px;
+    font-size: 10px;
+    color: #c3d0de;
+  }
+  .slot-name { font-size: 10px; color: #d8e2ec; }
+
+  #hint {
+    position: fixed;
+    left: 50%;
+    top: 62%;
+    transform: translate(-50%, -50%);
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: rgba(15, 22, 32, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  #hint.visible { opacity: 1; }
+
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at 50% 30%, rgba(24, 42, 66, 0.35), rgba(9, 15, 24, 0.82));
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.35s ease, visibility 0.35s;
+  }
+  .overlay.visible { opacity: 1; visibility: visible; }
+  .panel {
+    max-width: 620px;
+    width: 100%;
+    padding: 34px 40px 30px;
+    text-align: center;
+    border-radius: 22px;
+    background: linear-gradient(180deg, rgba(26, 36, 50, 0.94), rgba(16, 23, 34, 0.94));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(34px, 6vw, 58px);
+    letter-spacing: 0.03em;
+    line-height: 1.05;
+    color: #fff6dc;
+    text-shadow: 0 0 24px rgba(255, 189, 80, 0.35);
+  }
+  .tagline { margin: 10px 0 22px; color: #bccbdb; font-size: 15px; }
+  button {
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border: 0;
+    border-radius: 12px;
+    padding: 13px 34px;
+    cursor: pointer;
+    color: #221706;
+    background: linear-gradient(180deg, #ffd46b, #f5ab2f);
+    box-shadow: 0 8px 20px rgba(245, 171, 47, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    transition: transform 0.12s ease, filter 0.12s ease;
+  }
+  button:hover { transform: translateY(-1px); filter: brightness(1.06); }
+  button:active { transform: translateY(1px); }
+  .controls {
+    list-style: none;
+    margin: 26px auto 0;
+    padding: 18px 20px;
+    max-width: 460px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px 22px;
+    text-align: left;
+    font-size: 13.5px;
+    color: #cdd9e6;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .controls b { color: var(--gold); font-weight: 700; }
+  .goal {
+    margin: 18px auto 0;
+    max-width: 440px;
+    font-size: 13px;
+    color: #a9bccd;
+    line-height: 1.5;
+  }
+  #lose-reason { color: #d5dfe9; margin: 14px 0 24px; font-size: 15px; }
+  .win-shards { font-size: 17px; color: var(--gold); margin: 14px 0 24px; }
+  .fatal {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    max-width: 520px;
+    padding: 22px 26px;
+    border-radius: 14px;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: 15px;
+    line-height: 1.5;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<noscript><div class="fatal">Fallup Isles is a JavaScript game. Enable JavaScript to play.</div></noscript>
+
+<div id="hud">
+  <div class="topbar">
+    <div class="stat">
+      <span class="label">Sun Shards</span>
+      <span id="shard-count">0/8</span>
+    </div>
+    <div class="stat">
+      <span class="label">Daylight</span>
+      <span id="timer">5:00</span>
+    </div>
+    <div class="stat">
+      <span class="label">Orientation</span>
+      <span id="gravity">Gravity: down</span>
+    </div>
+  </div>
+  <div id="hotbar"></div>
+</div>
+
+<div id="crosshair"></div>
+
+<div id="hint">Click to resume</div>
+
+<div id="title" class="overlay visible">
+  <div class="panel">
+    <h1>Fallup Isles</h1>
+    <p class="tagline">Two isles mirrored in the sky. Eight Sun Shards wait.</p>
+    <button id="play-btn">Play</button>
+    <ul class="controls">
+      <li><b>WASD</b> move</li>
+      <li><b>Mouse</b> look around</li>
+      <li><b>Space</b> jump</li>
+      <li><b>G</b> flip gravity</li>
+      <li><b>Left click</b> break block</li>
+      <li><b>Right click</b> place block</li>
+      <li><b>1-7 / scroll</b> pick block</li>
+      <li><b>Esc</b> release the mouse</li>
+    </ul>
+    <p class="goal">Gather all 8 shards before the five-minute day runs out. Half of them hang beneath the upside-down twin isle: press G to fall up to it.</p>
+  </div>
+</div>
+
+<div id="win" class="overlay">
+  <div class="panel">
+    <h1>All Shards Found</h1>
+    <p class="win-shards">8 / 8 Sun Shards gathered</p>
+    <p class="tagline">Both isles glow a little warmer for it.</p>
+    <button id="win-again">Play Again</button>
+  </div>
+</div>
+
+<div id="lose" class="overlay">
+  <div class="panel">
+    <h1>Day's End</h1>
+    <p id="lose-reason">The isles drift on without you.</p>
+    <button id="lose-restart">Restart</button>
+  </div>
+</div>
+
+<script defer src="src/config.js"></script>
+<script defer src="src/textures.js"></script>
+<script defer src="src/world.js"></script>
+<script defer src="src/renderer.js"></script>
+<script defer src="src/player.js"></script>
+<script defer src="src/shards.js"></script>
+<script defer src="src/hud.js"></script>
+<script defer src="src/input.js"></script>
+<script defer src="src/game.js"></script>
+<script defer src="src/main.js"></script>
+</body>
+</html>
