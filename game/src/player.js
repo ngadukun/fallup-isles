@@ -1,199 +1,260 @@
-/* Fallup Isles: player physics, gravity flipping, collision and the camera basis. */
+/* Fallup Isles: the first-person body — movement, voxel collision and gravity flipping. */
 (function () {
   'use strict';
   var FI = window.FI;
   var C = FI.CONFIG;
-  var M = FI.math;
+  var math = FI.math;
 
-  var FLIP_TIME = 0.62;
-  var STEP = 0.2;
+  /* The position is the centre of the 0.34 x 1.8 x 0.34 body box, so the feet and eye
+     swap ends whenever gravity turns over. */
+  var HALF_WIDTH = C.PLAYER_HALF;
+  var HALF_HEIGHT = C.PLAYER_HEIGHT / 2;
+  var EYE_OFFSET = C.EYE_HEIGHT - HALF_HEIGHT;
+  var SKIN = 0.0001;
+  var MAX_STEP = 0.24;
 
-  function Player(world) {
+  function Player(world, spawn) {
     this.world = world;
     this.pos = { x: 0, y: 0, z: 0 };
     this.vel = { x: 0, y: 0, z: 0 };
-    this.yaw = 0.6;
-    this.pitch = -0.08;
-    this.gDir = 1;
-    this.onGround = false;
-    this.flipPulse = 0;
-    this.flipYaw = 0;
-    /* Run stat: how many times this run has turned gravity around. */
-    this.flips = 0;
-    this.spawn();
+    this.yaw = 0;
+    this.pitch = 0;
+    /* +1 means gravity pulls towards -Y (the usual way up), -1 means it pulls towards +Y. */
+    this.gravity = 1;
+    this.grounded = false;
+    this.reset(spawn);
   }
 
-  Player.prototype.spawn = function () {
-    var top = this.world.topOf(0, 0);
-    this.pos.x = 0.5;
-    this.pos.z = 0.5;
-    this.pos.y = top + 1 + C.PLAYER_HEIGHT / 2;
+  Player.prototype.reset = function (spawn) {
+    var point = spawn || { x: 0.5, z: 0.5 };
+    var top = this.world.topOf(Math.floor(point.x), Math.floor(point.z));
+    this.pos.x = point.x;
+    this.pos.z = point.z;
+    this.pos.y = top + 1 + HALF_HEIGHT;
     this.vel.x = 0;
     this.vel.y = 0;
     this.vel.z = 0;
-    this.gDir = 1;
-    this.onGround = true;
-    this.flipPulse = 0;
-    this.flipYaw = 0;
-    this.flips = 0;
+    this.yaw = typeof point.yaw === 'number' ? point.yaw : 0;
+    this.pitch = 0;
+    this.gravity = 1;
+    this.grounded = true;
   };
 
-  Player.prototype.feetY = function () {
-    return this.pos.y - this.gDir * (C.PLAYER_HEIGHT / 2);
-  };
-
-  Player.prototype.eye = function () {
+  /* All six faces of the body box, derived fresh from the position. */
+  Player.prototype.bounds = function () {
+    var p = this.pos;
     return {
-      x: this.pos.x,
-      y: this.feetY() + this.gDir * C.EYE_HEIGHT,
-      z: this.pos.z
+      minX: p.x - HALF_WIDTH,
+      maxX: p.x + HALF_WIDTH,
+      minY: p.y - HALF_HEIGHT,
+      maxY: p.y + HALF_HEIGHT,
+      minZ: p.z - HALF_WIDTH,
+      maxZ: p.z + HALF_WIDTH
     };
   };
 
-  /* Camera up: gravity-up, blended through a smooth roll while a flip settles. */
-  Player.prototype.upVector = function () {
-    var up = { x: 0, y: this.gDir, z: 0 };
-    if (this.flipPulse <= 0) return up;
-    var t = 1 - this.flipPulse / FLIP_TIME;
-    if (t < 0) t = 0;
-    if (t > 1) t = 1;
-    t = t * t * (3 - 2 * t);
-    var angle = Math.PI * (1 - t);
-    var cosA = Math.cos(angle);
-    var sinA = Math.sin(angle);
-    /* The roll axis is fixed when G is pressed, so looking around mid-flip cannot warp the camera. */
-    var kx = Math.sin(this.flipYaw);
-    var kz = -Math.cos(this.flipYaw);
-    /* rotate `up` about the flat forward axis (k has no y component) */
-    var cx = kz * up.y * -1;
-    var cz = kx * up.y;
-    return {
-      x: cx * sinA,
-      y: up.y * cosA,
-      z: cz * sinA
-    };
+  /* Any solid voxel the given box overlaps. Blocks merely touched are not overlaps. */
+  Player.prototype.solidsIn = function (box) {
+    var found = [];
+    var x0 = Math.floor(box.minX + SKIN);
+    var x1 = Math.floor(box.maxX - SKIN);
+    var y0 = Math.floor(box.minY + SKIN);
+    var y1 = Math.floor(box.maxY - SKIN);
+    var z0 = Math.floor(box.minZ + SKIN);
+    var z1 = Math.floor(box.maxZ - SKIN);
+    for (var x = x0; x <= x1; x++) {
+      for (var y = y0; y <= y1; y++) {
+        for (var z = z0; z <= z1; z++) {
+          if (this.world.isSolid(x, y, z)) found.push({ x: x, y: y, z: z });
+        }
+      }
+    }
+    return found;
   };
 
-  Player.prototype.forward = function () {
-    var cp = Math.cos(this.pitch);
-    var sp = Math.sin(this.pitch);
-    return {
-      x: Math.sin(this.yaw) * cp,
-      y: this.gDir * sp,
-      z: -Math.cos(this.yaw) * cp
-    };
-  };
-
-  Player.prototype.right = function () {
-    return { x: Math.cos(this.yaw), y: 0, z: Math.sin(this.yaw) };
-  };
-
-  Player.prototype.isSolid = function (x, y, z) {
-    return this.world.isSolid(x, y, z);
-  };
-
-  Player.prototype.collidesAt = function (x, y, z) {
-    var half = C.PLAYER_HALF;
-    var hh = C.PLAYER_HEIGHT / 2;
-    var e = 1e-4;
-    var x0 = Math.floor(x - half + e);
-    var x1 = Math.floor(x + half - e);
-    var y0 = Math.floor(y - hh + e);
-    var y1 = Math.floor(y + hh - e);
-    var z0 = Math.floor(z - half + e);
-    var z1 = Math.floor(z + half - e);
-    for (var bx = x0; bx <= x1; bx++) {
-      for (var by = y0; by <= y1; by++) {
-        for (var bz = z0; bz <= z1; bz++) {
-          if (this.isSolid(bx, by, bz)) return true;
+  Player.prototype.overlaps = function (box) {
+    var x0 = Math.floor(box.minX + SKIN);
+    var x1 = Math.floor(box.maxX - SKIN);
+    var y0 = Math.floor(box.minY + SKIN);
+    var y1 = Math.floor(box.maxY - SKIN);
+    var z0 = Math.floor(box.minZ + SKIN);
+    var z1 = Math.floor(box.maxZ - SKIN);
+    for (var x = x0; x <= x1; x++) {
+      for (var y = y0; y <= y1; y++) {
+        for (var z = z0; z <= z1; z++) {
+          if (this.world.isSolid(x, y, z)) return true;
         }
       }
     }
     return false;
   };
 
-  /* Move along a single axis, resolving the first collision with a binary search. */
-  Player.prototype.moveAxis = function (axis, amount) {
-    if (amount === 0) return;
-    var steps = Math.max(1, Math.ceil(Math.abs(amount) / STEP));
-    var step = amount / steps;
-    for (var i = 0; i < steps; i++) {
-      var next = this.pos[axis] + step;
-      var test = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
-      test[axis] = next;
-      if (!this.collidesAt(test.x, test.y, test.z)) {
-        this.pos[axis] = next;
-        continue;
+  /* Slide along one axis and stop against whatever it runs into. Returns false when blocked. */
+  Player.prototype.stepAxis = function (axis, amount) {
+    if (amount === 0) return true;
+    var pos = this.pos;
+    pos[axis] += amount;
+
+    var hits = this.solidsIn(this.bounds());
+    if (hits.length === 0) return true;
+
+    var half = axis === 'y' ? HALF_HEIGHT : HALF_WIDTH;
+    var edge;
+    var i;
+    if (amount > 0) {
+      edge = Infinity;
+      for (i = 0; i < hits.length; i++) {
+        if (hits[i][axis] < edge) edge = hits[i][axis];
       }
-      var lo = 0;
-      var hi = step;
-      for (var j = 0; j < 12; j++) {
-        var mid = (lo + hi) / 2;
-        var probe = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
-        probe[axis] = this.pos[axis] + mid;
-        if (!this.collidesAt(probe.x, probe.y, probe.z)) lo = mid;
-        else hi = mid;
+      pos[axis] = edge - half - SKIN;
+    } else {
+      edge = -Infinity;
+      for (i = 0; i < hits.length; i++) {
+        if (hits[i][axis] + 1 > edge) edge = hits[i][axis] + 1;
       }
-      this.pos[axis] += lo;
-      if (axis === 'y') this.vel.y = 0;
-      else this.vel[axis] = 0;
-      return;
+      pos[axis] = edge + half + SKIN;
     }
+    return false;
+  };
+
+  /* Standing on something means a box nudged against gravity already touches a block. */
+  Player.prototype.probeGround = function () {
+    var box = this.bounds();
+    var drop = 0.06 * -this.gravity;
+    box.minY += drop;
+    box.maxY += drop;
+    return this.overlaps(box);
+  };
+
+  /* Raise slightly and retry a blocked horizontal step, so a one-block lip can be walked up. */
+  Player.prototype.tryClimb = function (axis, amount) {
+    var p = this.pos;
+    var savedY = p.y;
+    var rise = 1.02;
+    p.y -= this.gravity * rise;
+    if (this.overlaps(this.bounds())) {
+      p.y = savedY;
+      return false;
+    }
+    var moved = this.stepAxis(axis, amount);
+    if (!moved) {
+      p.y = savedY;
+      return false;
+    }
+    /* Settle back down onto whatever the raise cleared. */
+    var fallen = 0;
+    while (fallen < rise && !this.probeGround()) {
+      p.y += this.gravity * 0.04;
+      fallen += 0.04;
+    }
+    return true;
+  };
+
+  Player.prototype.look = function (dx, dy, sensitivity) {
+    this.yaw += dx * sensitivity;
+    this.pitch -= dy * sensitivity;
+    var limit = Math.PI / 2 - 0.04;
+    this.pitch = math.clamp(this.pitch, -limit, limit);
+    /* Keep the yaw bounded so long sessions cannot drift into precision trouble. */
+    if (this.yaw > Math.PI * 2) this.yaw -= Math.PI * 2;
+    if (this.yaw < -Math.PI * 2) this.yaw += Math.PI * 2;
   };
 
   Player.prototype.flip = function () {
-    this.gDir *= -1;
-    this.vel.y = 0;
-    this.onGround = false;
-    this.flipYaw = this.yaw;
-    this.flipPulse = FLIP_TIME;
-    this.flips++;
+    this.gravity = -this.gravity;
+    this.grounded = false;
   };
 
-  Player.prototype.look = function (dx, dy, sens) {
-    this.yaw += dx * sens;
-    this.pitch -= dy * sens;
-    var limit = Math.PI / 2 - 0.03;
-    if (this.pitch > limit) this.pitch = limit;
-    if (this.pitch < -limit) this.pitch = -limit;
-  };
+  Player.prototype.update = function (dt, move) {
+    if (dt <= 0) return;
+    var input = move || { forward: 0, strafe: 0, jump: false };
+    var forward = input.forward || 0;
+    var strafe = input.strafe || 0;
 
-  Player.prototype.update = function (dt, move, jumpHeld) {
-    if (this.flipPulse > 0) {
-      this.flipPulse -= dt;
-      if (this.flipPulse < 0) this.flipPulse = 0;
+    /* Horizontal basis from the yaw, with the strafe side following the current up direction. */
+    var sinYaw = Math.sin(this.yaw);
+    var cosYaw = Math.cos(this.yaw);
+    var wishX = sinYaw * forward + cosYaw * strafe * this.gravity;
+    var wishZ = -cosYaw * forward + sinYaw * strafe * this.gravity;
+    var wishLen = Math.sqrt(wishX * wishX + wishZ * wishZ);
+    if (wishLen > 1) {
+      wishX /= wishLen;
+      wishZ /= wishLen;
     }
 
-    var fwd = { x: Math.sin(this.yaw), z: -Math.cos(this.yaw) };
-    var right = { x: Math.cos(this.yaw), z: Math.sin(this.yaw) };
-    var wishX = fwd.x * move.forward + right.x * move.strafe;
-    var wishZ = fwd.z * move.forward + right.z * move.strafe;
-    var wl = Math.sqrt(wishX * wishX + wishZ * wishZ);
-    if (wl > 1) {
-      wishX /= wl;
-      wishZ /= wl;
+    var speed = this.grounded ? C.MOVE_SPEED : C.AIR_SPEED;
+    var grip = this.grounded ? 18 : 5.5;
+    this.vel.x = math.damp(this.vel.x, wishX * speed, grip, dt);
+    this.vel.z = math.damp(this.vel.z, wishZ * speed, grip, dt);
+
+    this.grounded = this.probeGround();
+    if (input.jump && this.grounded) {
+      /* Up is the opposite of the pull, and gravity === +1 means up is +Y. */
+      this.vel.y = this.gravity * C.JUMP_SPEED;
+      this.grounded = false;
     }
 
-    var speed = this.onGround ? C.MOVE_SPEED : C.AIR_SPEED;
-    var accel = this.onGround ? 16 : 5;
-    this.vel.x = M.damp(this.vel.x, wishX * speed, accel, dt);
-    this.vel.z = M.damp(this.vel.z, wishZ * speed, accel, dt);
-
-    this.vel.y -= C.GRAVITY * this.gDir * dt;
+    this.vel.y -= this.gravity * C.GRAVITY * dt;
     if (this.vel.y > C.MAX_FALL) this.vel.y = C.MAX_FALL;
     if (this.vel.y < -C.MAX_FALL) this.vel.y = -C.MAX_FALL;
 
-    if (jumpHeld && this.onGround) {
-      this.vel.y = C.JUMP_SPEED * this.gDir;
-      this.onGround = false;
+    /* Break the frame's travel into short hops so no block can be skipped over. */
+    var travel = Math.max(Math.abs(this.vel.x), Math.abs(this.vel.y), Math.abs(this.vel.z)) * dt;
+    var steps = Math.max(1, Math.ceil(travel / MAX_STEP));
+    var slice = dt / steps;
+    var wasGrounded = this.grounded;
+
+    for (var i = 0; i < steps; i++) {
+      var movedX = this.stepAxis('x', this.vel.x * slice);
+      if (!movedX) {
+        if (wasGrounded && this.tryClimb('x', this.vel.x * slice)) movedX = true;
+        else this.vel.x = 0;
+      }
+
+      var movedZ = this.stepAxis('z', this.vel.z * slice);
+      if (!movedZ) {
+        if (wasGrounded && this.tryClimb('z', this.vel.z * slice)) movedZ = true;
+        else this.vel.z = 0;
+      }
+
+      if (!this.stepAxis('y', this.vel.y * slice)) {
+        /* Stopped moving the way gravity pulls: we are resting on a surface. */
+        if (this.vel.y * this.gravity > 0) this.grounded = true;
+        this.vel.y = 0;
+      }
     }
 
-    this.moveAxis('x', this.vel.x * dt);
-    this.moveAxis('z', this.vel.z * dt);
-    this.moveAxis('y', this.vel.y * dt);
+    if (this.probeGround()) this.grounded = true;
+  };
 
-    this.onGround = this.collidesAt(this.pos.x, this.pos.y - this.gDir * 0.06, this.pos.z);
+  Player.prototype.eye = function () {
+    return {
+      x: this.pos.x,
+      y: this.pos.y + EYE_OFFSET * this.gravity,
+      z: this.pos.z
+    };
+  };
+
+  Player.prototype.up = function () {
+    return { x: 0, y: this.gravity, z: 0 };
+  };
+
+  /* Pitch is measured against the current up, so mouse-up always looks up on screen. */
+  Player.prototype.forward = function () {
+    var cp = Math.cos(this.pitch);
+    return {
+      x: Math.sin(this.yaw) * cp,
+      y: this.gravity * Math.sin(this.pitch),
+      z: -Math.cos(this.yaw) * cp
+    };
+  };
+
+  Player.prototype.isLostToTheSky = function () {
+    return this.pos.y < -24 || this.pos.y > C.WORLD_EDGE + 70;
   };
 
   FI.Player = Player;
+  FI.createPlayer = function (world, spawn) {
+    return new Player(world, spawn);
+  };
 })();

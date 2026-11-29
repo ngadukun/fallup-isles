@@ -1,124 +1,149 @@
-/* Fallup Isles: HUD, shard compass, hotbar and screen overlays. */
+/* Fallup Isles: HUD chrome, shard compass, hotbar and the three end panels. */
 (function () {
   'use strict';
   var FI = window.FI;
   var C = FI.CONFIG;
 
-  function el(id) {
+  var PANELS = ['title', 'win', 'lose'];
+
+  function byId(id) {
     return document.getElementById(id);
   }
 
-  function formatTime(seconds) {
-    var s = Math.max(0, Math.ceil(seconds));
-    var m = Math.floor(s / 60);
-    var r = s % 60;
-    return m + ':' + (r < 10 ? '0' : '') + r;
+  function clockText(seconds) {
+    var whole = Math.max(0, Math.ceil(seconds));
+    var minutes = Math.floor(whole / 60);
+    var rest = whole - minutes * 60;
+    return minutes + ':' + (rest < 10 ? '0' : '') + rest;
+  }
+
+  function flipText(count) {
+    return count === 1 ? '1 gravity flip' : count + ' gravity flips';
   }
 
   FI.createHud = function (handlers) {
-    var hud = el('hud');
-    var shardText = el('shard-count');
-    var timerText = el('timer');
-    var gravityText = el('gravity');
-    var hotbar = el('hotbar');
-    var hint = el('hint');
-    var title = el('title');
-    var win = el('win');
-    var lose = el('lose');
-    var loseReason = el('lose-reason');
-    var winStats = el('win-stats');
-    var loseStats = el('lose-stats');
-    var compass = el('compass');
-    var needle = el('compass-needle');
-    var compassDist = el('compass-dist');
-    var slots = [];
-    var lastShards = 0;
+    var panels = {};
+    for (var p = 0; p < PANELS.length; p++) panels[PANELS[p]] = byId(PANELS[p]);
 
+    var hud = byId('hud');
+    var shardText = byId('shard-count');
+    var timerText = byId('timer');
+    var gravityText = byId('gravity');
+    var hotbar = byId('hotbar');
+    var hint = byId('hint');
+    var compass = byId('compass');
+    var needle = byId('compass-needle');
+    var compassDist = byId('compass-dist');
+    var winStats = byId('win-stats');
+    var loseStats = byId('lose-stats');
+    var loseReason = byId('lose-reason');
+
+    var slotNodes = [];
     for (var i = 0; i < C.HOTBAR.length; i++) {
       var def = C.BLOCKS[C.HOTBAR[i]];
       var slot = document.createElement('div');
       slot.className = 'slot';
+
       var swatch = document.createElement('span');
       swatch.className = 'swatch';
       swatch.style.background = def.swatch;
+
       var key = document.createElement('span');
       key.className = 'slot-key';
       key.textContent = String(i + 1);
+
       var name = document.createElement('span');
       name.className = 'slot-name';
       name.textContent = def.name;
+
       slot.appendChild(swatch);
       slot.appendChild(key);
       slot.appendChild(name);
       hotbar.appendChild(slot);
-      slots.push(slot);
+      slotNodes.push(slot);
     }
 
-    /* The compass only belongs on the play screen; the title and end panels stay clean. */
-    function show(which) {
-      title.classList.toggle('visible', which === 'title');
-      win.classList.toggle('visible', which === 'win');
-      lose.classList.toggle('visible', which === 'lose');
-      hud.classList.toggle('visible', which === 'playing');
-      compass.classList.toggle('visible', which === 'playing');
+    var lastShards = 0;
+
+    /* Exactly one screen at a time: a title card, a round in progress, or an ending. */
+    function show(screen) {
+      for (var n = 0; n < PANELS.length; n++) {
+        panels[PANELS[n]].classList.toggle('visible', PANELS[n] === screen);
+      }
+      var playing = screen === 'playing';
+      hud.classList.toggle('visible', playing);
+      compass.classList.toggle('visible', playing);
       hint.classList.remove('visible');
     }
 
-    el('play-btn').addEventListener('click', function () {
+    function onButton(id, action) {
+      var button = byId(id);
+      if (button) button.addEventListener('click', action);
+    }
+
+    onButton('play-btn', function () {
       handlers.onPlay();
     });
-    el('win-again').addEventListener('click', function () {
+    onButton('win-again', function () {
       handlers.onPlay();
     });
-    el('lose-restart').addEventListener('click', function () {
+    onButton('lose-restart', function () {
       handlers.onPlay();
     });
 
     return {
       show: show,
-      setResume: function (on) {
-        hint.classList.toggle('visible', on);
+
+      setResume: function (waiting) {
+        hint.classList.toggle('visible', waiting);
       },
-      setShards: function (n) {
-        shardText.textContent = n + '/' + C.SHARD_TOTAL;
-        shardText.classList.toggle('full', n >= C.SHARD_TOTAL);
-        if (n > lastShards) {
-          /* Restart the pulse animation on every pickup. */
+
+      setShards: function (count) {
+        shardText.textContent = count + '/' + C.SHARD_TOTAL;
+        shardText.classList.toggle('full', count >= C.SHARD_TOTAL);
+        if (count > lastShards) {
+          /* Retrigger the keyframe by taking the class away for one layout pass. */
           shardText.classList.remove('pulse');
           void shardText.offsetWidth;
           shardText.classList.add('pulse');
         }
-        lastShards = n;
+        lastShards = count;
       },
+
       setTimer: function (seconds) {
-        timerText.textContent = formatTime(seconds);
+        timerText.textContent = clockText(seconds);
         timerText.classList.toggle('urgent', seconds <= 60);
       },
-      setGravity: function (gDir) {
-        gravityText.textContent = gDir > 0 ? 'Gravity: down' : 'Gravity: up';
-        gravityText.classList.toggle('flipped', gDir < 0);
+
+      setGravity: function (direction) {
+        gravityText.textContent = direction > 0 ? 'Gravity: down' : 'Gravity: up';
+        gravityText.classList.toggle('flipped', direction < 0);
       },
+
       setSlot: function (index) {
-        for (var i = 0; i < slots.length; i++) {
-          slots[i].classList.toggle('active', i === index);
+        for (var s = 0; s < slotNodes.length; s++) {
+          slotNodes[s].classList.toggle('active', s === index);
         }
       },
-      /* angle: radians from straight ahead, positive turning right. */
+
+      /* angle: radians away from straight ahead, positive to the right. */
       setCompass: function (angle, distance) {
         needle.style.transform = 'rotate(' + angle + 'rad)';
         compassDist.textContent = Math.round(distance) + ' m';
       },
+
       hideCompass: function () {
         compass.classList.remove('visible');
       },
+
       setWinStats: function (secondsLeft, flips) {
-        winStats.textContent = formatTime(secondsLeft) + ' left on the clock  \u00b7  ' +
-          flips + (flips === 1 ? ' gravity flip' : ' gravity flips');
+        winStats.textContent = clockText(secondsLeft) + ' left on the clock  \u00b7  ' + flipText(flips);
       },
-      setLoseStats: function (shards, flips) {
-        loseStats.textContent = shards + '/' + C.SHARD_TOTAL + ' Sun Shards gathered  \u00b7  ' +
-          flips + (flips === 1 ? ' gravity flip' : ' gravity flips');
+
+      setLoseStats: function (collected, flips) {
+        loseStats.textContent = collected + '/' + C.SHARD_TOTAL + ' Sun Shards gathered  \u00b7  ' + flipText(flips);
       },
+
       setLost: function (reason) {
         loseReason.textContent = reason;
       }
