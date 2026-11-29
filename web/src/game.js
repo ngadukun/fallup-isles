@@ -43,6 +43,8 @@
       shardCount = 0;
       timeLeft = C.ROUND_SECONDS;
       selected = 0;
+      renderer.clearParticles();
+      renderer.setDaylight(1);
       hud.setShards(0);
       hud.setTimer(timeLeft);
       hud.setSlot(0);
@@ -104,8 +106,19 @@
       selectSlot(selected + delta);
     }
 
+    function updateCompass() {
+      var target = FI.nearestShard(shards, player.pos);
+      if (!target) {
+        hud.hideCompass();
+        return;
+      }
+      var bearing = FI.shardBearing(player, target.shard);
+      hud.setCompass(bearing.angle, bearing.distance);
+    }
+
     function win() {
       state = 'won';
+      hud.setWinStats(timeLeft, player.flips);
       hud.show('win');
       hud.setResume(false);
       input.exitLock();
@@ -114,6 +127,7 @@
     function lose(reason) {
       state = 'lost';
       hud.setLost(reason);
+      hud.setLoseStats(shardCount, player.flips);
       hud.show('lose');
       hud.setResume(false);
       input.exitLock();
@@ -194,21 +208,27 @@
           for (var i = 0; i < shards.length; i++) {
             if (!shards[i].collected && FI.shardTouched(player, shards[i])) {
               shards[i].collected = true;
+              FI.shardBurst(renderer, shards[i]);
               shardCount++;
               hud.setShards(shardCount);
               if (shardCount >= C.SHARD_TOTAL) win();
             }
           }
         }
+        if (state === 'playing') updateCompass();
       } else {
         input.takeLook();
       }
+
+      /* The daylight fraction drives the sky from warm noon toward a soft dusk. */
+      renderer.setDaylight(timeLeft / C.ROUND_SECONDS);
 
       renderer.beginFrame();
       renderer.drawSky(SUN, clock);
       renderer.drawWorld();
       renderer.drawClouds(clouds, clock);
       renderer.drawShards(shards, clock);
+      renderer.drawParticles(dt);
       if (state === 'playing' && input.isLocked()) {
         renderer.drawHighlight(targetBlock());
       }

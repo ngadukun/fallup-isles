@@ -99,6 +99,94 @@
   #timer.urgent { color: #ff8f6a; }
   #gravity.flipped { color: #9fe4ff; }
 
+  @keyframes shardPulse {
+    0% { transform: scale(1); color: var(--gold); }
+    35% {
+      transform: scale(1.32);
+      color: #fff6cf;
+      text-shadow: 0 0 18px rgba(255, 214, 110, 0.95);
+    }
+    100% { transform: scale(1); color: var(--gold); }
+  }
+  #shard-count.pulse { animation: shardPulse 0.55s ease-out; }
+
+  #compass {
+    position: absolute;
+    left: 20px;
+    top: 18px;
+    width: 92px;
+    padding: 9px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    border-radius: 16px;
+    background: var(--panel);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 26px rgba(10, 20, 35, 0.35);
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  #compass.visible { opacity: 1; }
+  .dial {
+    position: relative;
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background:
+      radial-gradient(circle at 50% 42%, rgba(140, 196, 255, 0.2), rgba(10, 16, 26, 0.42) 70%);
+    box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.35);
+  }
+  .dial::before,
+  .dial::after {
+    content: "";
+    position: absolute;
+    background: rgba(255, 255, 255, 0.16);
+  }
+  .dial::before { left: 50%; top: 5px; bottom: 5px; width: 1px; margin-left: -0.5px; }
+  .dial::after { top: 50%; left: 5px; right: 5px; height: 1px; margin-top: -0.5px; }
+  #compass-needle {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
+  }
+  .needle {
+    position: absolute;
+    left: 50%;
+    top: 4px;
+    margin-left: -6px;
+    width: 0;
+    height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-bottom: 21px solid var(--gold);
+    filter: drop-shadow(0 0 4px rgba(255, 201, 74, 0.8));
+  }
+  .hub {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 -3px;
+    border-radius: 50%;
+    background: #ffeab4;
+    box-shadow: 0 0 6px rgba(255, 220, 140, 0.9);
+  }
+  .compass-label {
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #b9c8d8;
+  }
+  #compass-dist {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--gold);
+    font-variant-numeric: tabular-nums;
+  }
+
   #hotbar {
     position: absolute;
     left: 50%;
@@ -235,6 +323,13 @@
   }
   #lose-reason { color: #d5dfe9; margin: 14px 0 24px; font-size: 15px; }
   .win-shards { font-size: 17px; color: var(--gold); margin: 14px 0 24px; }
+  .run-stats {
+    margin: 0 0 24px;
+    font-size: 12.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #c2d2e2;
+  }
   .fatal {
     position: fixed;
     left: 50%;
@@ -256,6 +351,14 @@
 <noscript><div class="fatal">Fallup Isles is a JavaScript game. Enable JavaScript to play.</div></noscript>
 
 <div id="hud">
+  <div id="compass">
+    <div class="dial">
+      <div id="compass-needle"><span class="needle"></span></div>
+      <span class="hub"></span>
+    </div>
+    <span class="compass-label">Nearest Shard</span>
+    <span id="compass-dist">--</span>
+  </div>
   <div class="topbar">
     <div class="stat">
       <span class="label">Sun Shards</span>
@@ -292,7 +395,7 @@
       <li><b>1-7 / scroll</b> pick block</li>
       <li><b>Esc</b> release the mouse</li>
     </ul>
-    <p class="goal">Gather all 8 shards before the five-minute day runs out. Half of them hang beneath the upside-down twin isle: press G to fall up to it.</p>
+    <p class="goal">Gather all 8 shards before the five-minute day runs out. Half of them hang beneath the upside-down twin isle: press G to fall up to it. The compass tracks the closest shard still waiting.</p>
   </div>
 </div>
 
@@ -301,6 +404,7 @@
     <h1>All Shards Found</h1>
     <p class="win-shards">8 / 8 Sun Shards gathered</p>
     <p class="tagline">Both isles glow a little warmer for it.</p>
+    <p class="run-stats" id="win-stats">5:00 left on the clock</p>
     <button id="win-again">Play Again</button>
   </div>
 </div>
@@ -309,6 +413,7 @@
   <div class="panel">
     <h1>Day's End</h1>
     <p id="lose-reason">The isles drift on without you.</p>
+    <p class="run-stats" id="lose-stats">0/8 Sun Shards gathered</p>
     <button id="lose-restart">Restart</button>
   </div>
 </div>

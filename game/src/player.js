@@ -18,6 +18,8 @@
     this.onGround = false;
     this.flipPulse = 0;
     this.flipYaw = 0;
+    /* Run stat: how many times this run has turned gravity around. */
+    this.flips = 0;
     this.spawn();
   }
 
@@ -33,6 +35,7 @@
     this.onGround = true;
     this.flipPulse = 0;
     this.flipYaw = 0;
+    this.flips = 0;
   };
 
   Player.prototype.feetY = function () {
@@ -144,6 +147,7 @@
     this.onGround = false;
     this.flipYaw = this.yaw;
     this.flipPulse = FLIP_TIME;
+    this.flips++;
   };
 
   Player.prototype.look = function (dx, dy, sens) {

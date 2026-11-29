@@ -141,13 +141,14 @@
     'in float vDist;',
     'uniform sampler2D uAtlas;',
     'uniform vec3 uFogColor;',
+    'uniform vec3 uTint;',
     'uniform float uFogNear;',
     'uniform float uFogFar;',
     'uniform float uAlpha;',
     'out vec4 outColor;',
     'void main() {',
     '  vec4 tex = texture(uAtlas, vUv);',
-    '  vec3 col = tex.rgb * vShade;',
+    '  vec3 col = tex.rgb * vShade * uTint;',
     '  col += tex.rgb * vGlow * 0.28;',
     '  float f = smoothstep(uFogNear, uFogFar, vDist);',
     '  col = mix(col, uFogColor, f);',
@@ -175,6 +176,10 @@
     'uniform vec3 uRight;',
     'uniform vec3 uUp;',
     'uniform vec3 uSun;',
+    'uniform vec3 uZenith;',
+    'uniform vec3 uHorizon;',
+    'uniform vec3 uBelow;',
+    'uniform vec3 uSunTint;',
     'uniform float uAspect;',
     'uniform float uTanHalfFov;',
     'uniform float uTime;',
@@ -182,12 +187,9 @@
     'void main() {',
     '  vec3 dir = normalize(uForward + uRight * (vNdc.x * uTanHalfFov * uAspect) + uUp * (vNdc.y * uTanHalfFov));',
     '  float h = clamp(dot(dir, uUp), -1.0, 1.0);',
-    '  vec3 zenith = vec3(0.24, 0.49, 0.84);',
-    '  vec3 horizon = vec3(0.99, 0.90, 0.76);',
-    '  vec3 below = vec3(0.58, 0.71, 0.86);',
-    '  vec3 col = h > 0.0 ? mix(horizon, zenith, pow(h, 0.55)) : mix(horizon, below, pow(-h, 0.7));',
+    '  vec3 col = h > 0.0 ? mix(uHorizon, uZenith, pow(h, 0.55)) : mix(uHorizon, uBelow, pow(-h, 0.7));',
     '  float s = max(dot(dir, uSun), 0.0);',
-    '  col += vec3(1.0, 0.86, 0.60) * (pow(s, 260.0) * 1.1 + pow(s, 10.0) * 0.16);',
+    '  col += uSunTint * (pow(s, 260.0) * 1.1 + pow(s, 10.0) * 0.16);',
     '  float band = sin((dir.y + dir.x * 0.4) * 7.0 + uTime * 0.05) * 0.5 + 0.5;',
     '  col += vec3(0.02, 0.015, 0.0) * band;',
     '  outColor = vec4(col, 1.0);',
@@ -257,6 +259,39 @@
     '  float core = pow(max(0.0, 1.0 - d * 2.6), 2.0);',
     '  float amount = (glow * 0.55 + core * 0.5) * (0.8 + 0.2 * sin(uTime * 3.4));',
     '  outColor = vec4(uColor * amount, amount);',
+    '}'
+  ].join('\n');
+
+  /* Pickup motes: one camera-facing quad per particle, additively blended and faded by uAlpha. */
+  var PARTICLE_VS = [
+    '#version 300 es',
+    'precision highp float;',
+    'layout(location=0) in vec2 aCorner;',
+    'uniform mat4 uViewProj;',
+    'uniform vec3 uCenter;',
+    'uniform vec3 uRight;',
+    'uniform vec3 uUpDir;',
+    'uniform float uSize;',
+    'out vec2 vUv;',
+    'void main() {',
+    '  vUv = aCorner;',
+    '  vec3 wp = uCenter + uRight * (aCorner.x * uSize) + uUpDir * (aCorner.y * uSize);',
+    '  gl_Position = uViewProj * vec4(wp, 1.0);',
+    '}'
+  ].join('\n');
+
+  var PARTICLE_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv;',
+    'uniform vec3 uColor;',
+    'uniform float uAlpha;',
+    'out vec4 outColor;',
+    'void main() {',
+    '  float d = length(vUv);',
+    '  float a = pow(max(0.0, 1.0 - d), 1.9) * uAlpha;',
+    '  if (a < 0.004) discard;',
+    '  outColor = vec4(uColor * a, a);',
     '}'
   ].join('\n');
 
@@ -339,6 +374,48 @@
     ]);
   }
 
+  /* ---------- sky palette: warm day fading to a soft dusk ---------- */
+
+  var DAY_SKY = {
+    zenith: [0.24, 0.49, 0.84],
+    horizon: [0.99, 0.90, 0.76],
+    below: [0.58, 0.71, 0.86],
+    sun: [1.0, 0.86, 0.60],
+    fog: [0.80, 0.87, 0.93],
+    tint: [1.0, 1.0, 1.0],
+    cloudFog: [0.84, 0.90, 0.96]
+  };
+
+  var DUSK_SKY = {
+    zenith: [0.25, 0.31, 0.55],
+    horizon: [0.99, 0.60, 0.40],
+    below: [0.60, 0.53, 0.63],
+    sun: [1.0, 0.58, 0.32],
+    fog: [0.87, 0.72, 0.66],
+    tint: [1.0, 0.93, 0.85],
+    cloudFog: [0.93, 0.78, 0.72]
+  };
+
+  function mix3(a, b, t) {
+    return [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t
+    ];
+  }
+
+  function skyPalette(dusk) {
+    return {
+      zenith: mix3(DAY_SKY.zenith, DUSK_SKY.zenith, dusk),
+      horizon: mix3(DAY_SKY.horizon, DUSK_SKY.horizon, dusk),
+      below: mix3(DAY_SKY.below, DUSK_SKY.below, dusk),
+      sun: mix3(DAY_SKY.sun, DUSK_SKY.sun, dusk),
+      fog: mix3(DAY_SKY.fog, DUSK_SKY.fog, dusk),
+      tint: mix3(DAY_SKY.tint, DUSK_SKY.tint, dusk),
+      cloudFog: mix3(DAY_SKY.cloudFog, DUSK_SKY.cloudFog, dusk)
+    };
+  }
+
   /* ---------- renderer ---------- */
 
   FI.createRenderer = function (canvas) {
@@ -354,6 +431,7 @@
     var sky = makeProgram(gl, SKY_VS, SKY_FS);
     var shardProg = makeProgram(gl, SHARD_VS, SHARD_FS);
     var haloProg = makeProgram(gl, HALO_VS, HALO_FS);
+    var particleProg = makeProgram(gl, PARTICLE_VS, PARTICLE_FS);
     var lineProg = makeProgram(gl, LINE_VS, LINE_FS);
 
     gl.clearColor(0.74, 0.85, 0.95, 1);
@@ -466,7 +544,7 @@
     }
 
     var shardCubeGpu = uploadShardCube();
-    var haloVao = uploadHalo();
+    var quadVao = uploadHalo();
     var lineVao = uploadLines();
 
     var worldMesh = null;
@@ -485,6 +563,11 @@
     var fov = Math.PI * 70 / 180;
     var pixelWidth = 1;
     var pixelHeight = 1;
+
+    /* Nightfall is gradual: 0 = full daylight, 1 = late dusk. Never fully dark. */
+    var dusk = 0;
+    var palette = skyPalette(0);
+    var particles = [];
 
     function resize(width, height, dpr) {
       var w = Math.max(1, Math.round(width));
@@ -522,6 +605,16 @@
       multiply(viewProj, proj, view);
     }
 
+    function setDaylight(remaining) {
+      var r = remaining;
+      if (!(r >= 0)) r = 0;
+      if (r > 1) r = 1;
+      var d = 1 - r;
+      /* Ease in so the first minutes stay warm daylight and the last stretch settles into dusk. */
+      dusk = d * d * (3 - 2 * d);
+      palette = skyPalette(dusk);
+    }
+
     function drawSky(sun, time) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
@@ -531,6 +624,10 @@
       gl.uniform3f(u.uRight, camRight[0], camRight[1], camRight[2]);
       gl.uniform3f(u.uUp, camUp[0], camUp[1], camUp[2]);
       gl.uniform3f(u.uSun, sun[0], sun[1], sun[2]);
+      gl.uniform3f(u.uZenith, palette.zenith[0], palette.zenith[1], palette.zenith[2]);
+      gl.uniform3f(u.uHorizon, palette.horizon[0], palette.horizon[1], palette.horizon[2]);
+      gl.uniform3f(u.uBelow, palette.below[0], palette.below[1], palette.below[2]);
+      gl.uniform3f(u.uSunTint, palette.sun[0], palette.sun[1], palette.sun[2]);
       gl.uniform1f(u.uAspect, aspect);
       gl.uniform1f(u.uTanHalfFov, Math.tan(fov / 2));
       gl.uniform1f(u.uTime, time);
@@ -541,18 +638,19 @@
     }
 
     function fogColor() {
-      return [0.80, 0.87, 0.93];
+      return palette.fog;
     }
 
     function drawWorld() {
       if (!worldMesh) return;
-      var fc = fogColor();
+      var fc = palette.fog;
       gl.useProgram(voxel.program);
       var u = voxel.uniforms;
       gl.uniformMatrix4fv(u.uViewProj, false, viewProj);
       gl.uniformMatrix4fv(u.uModel, false, worldModel);
       gl.uniform3f(u.uEye, camEye[0], camEye[1], camEye[2]);
       gl.uniform3f(u.uFogColor, fc[0], fc[1], fc[2]);
+      gl.uniform3f(u.uTint, palette.tint[0], palette.tint[1], palette.tint[2]);
       gl.uniform1f(u.uFogNear, 110);
       gl.uniform1f(u.uFogFar, 340);
       gl.uniform1f(u.uAlpha, 1);
@@ -565,11 +663,13 @@
 
     function drawClouds(clouds, time) {
       if (!cloudMesh || !clouds || !clouds.length) return;
+      var cf = palette.cloudFog;
       gl.useProgram(voxel.program);
       var u = voxel.uniforms;
       gl.uniformMatrix4fv(u.uViewProj, false, viewProj);
       gl.uniform3f(u.uEye, camEye[0], camEye[1], camEye[2]);
-      gl.uniform3f(u.uFogColor, 0.84, 0.90, 0.96);
+      gl.uniform3f(u.uFogColor, cf[0], cf[1], cf[2]);
+      gl.uniform3f(u.uTint, palette.tint[0], palette.tint[1], palette.tint[2]);
       gl.uniform1f(u.uFogNear, 220);
       gl.uniform1f(u.uFogFar, 700);
       gl.uniform1f(u.uAlpha, 0.92);
@@ -619,7 +719,7 @@
       gl.uniform3f(h.uRight, camRight[0], camRight[1], camRight[2]);
       gl.uniform3f(h.uUpDir, camUp[0], camUp[1], camUp[2]);
       gl.uniform1f(h.uTime, time);
-      gl.bindVertexArray(haloVao);
+      gl.bindVertexArray(quadVao);
       for (var j = 0; j < shards.length; j++) {
         var sh = shards[j];
         if (sh.collected) continue;
@@ -627,6 +727,67 @@
         gl.uniform3f(h.uCenter, sh.x, sh.y + b, sh.z);
         gl.uniform1f(h.uSize, 2.4);
         gl.uniform3f(h.uColor, 1.0, 0.74, 0.2);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    /* One glowing mote; shards.js calls this a burst of times when a shard is collected. */
+    function spawnParticle(x, y, z, vx, vy, vz, size, color, life) {
+      if (particles.length > 420) particles.shift();
+      particles.push({
+        x: x, y: y, z: z,
+        vx: vx, vy: vy, vz: vz,
+        size: size,
+        color: color,
+        age: 0,
+        life: life
+      });
+    }
+
+    function clearParticles() {
+      particles.length = 0;
+    }
+
+    function drawParticles(dt) {
+      if (!particles.length) return;
+      var alive = [];
+      var i;
+      for (i = 0; i < particles.length; i++) {
+        var p = particles[i];
+        p.age += dt;
+        if (p.age >= p.life) continue;
+        var drag = Math.max(0, 1 - 2.2 * dt);
+        p.vx *= drag;
+        p.vz *= drag;
+        p.vy = p.vy * drag - 2.6 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        alive.push(p);
+      }
+      particles = alive;
+      if (!particles.length) return;
+
+      gl.useProgram(particleProg.program);
+      var u = particleProg.uniforms;
+      gl.uniformMatrix4fv(u.uViewProj, false, viewProj);
+      gl.uniform3f(u.uRight, camRight[0], camRight[1], camRight[2]);
+      gl.uniform3f(u.uUpDir, camUp[0], camUp[1], camUp[2]);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.depthMask(false);
+      gl.bindVertexArray(quadVao);
+      for (i = 0; i < particles.length; i++) {
+        var q = particles[i];
+        var t = q.age / q.life;
+        var fade = 1 - t;
+        var alpha = fade * fade * (0.75 + 0.25 * Math.sin(q.age * 22));
+        gl.uniform3f(u.uCenter, q.x, q.y, q.z);
+        gl.uniform1f(u.uSize, q.size * (1 + t * 0.9));
+        gl.uniform3f(u.uColor, q.color[0], q.color[1], q.color[2]);
+        gl.uniform1f(u.uAlpha, alpha);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
       gl.depthMask(true);
@@ -650,6 +811,7 @@
         perspective(proj, fov, aspect, 0.08, 900);
       },
       setCamera: setCamera,
+      setDaylight: setDaylight,
       setWorldMesh: function (mesh) {
         disposeMesh(worldMesh);
         worldMesh = uploadMesh(mesh);
@@ -659,12 +821,17 @@
         cloudMesh = uploadMesh(mesh);
       },
       beginFrame: function () {
+        var fc = palette.fog;
+        gl.clearColor(fc[0], fc[1], fc[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       },
       drawSky: drawSky,
       drawWorld: drawWorld,
       drawClouds: drawClouds,
       drawShards: drawShards,
+      drawParticles: drawParticles,
+      spawnParticle: spawnParticle,
+      clearParticles: clearParticles,
       drawHighlight: drawHighlight,
       fogColor: fogColor
     };

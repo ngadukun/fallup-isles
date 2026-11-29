@@ -1,4 +1,4 @@
-/* Fallup Isles: HUD, hotbar and screen overlays. */
+/* Fallup Isles: HUD, shard compass, hotbar and screen overlays. */
 (function () {
   'use strict';
   var FI = window.FI;
@@ -26,7 +26,13 @@
     var win = el('win');
     var lose = el('lose');
     var loseReason = el('lose-reason');
+    var winStats = el('win-stats');
+    var loseStats = el('lose-stats');
+    var compass = el('compass');
+    var needle = el('compass-needle');
+    var compassDist = el('compass-dist');
     var slots = [];
+    var lastShards = 0;
 
     for (var i = 0; i < C.HOTBAR.length; i++) {
       var def = C.BLOCKS[C.HOTBAR[i]];
@@ -48,11 +54,13 @@
       slots.push(slot);
     }
 
+    /* The compass only belongs on the play screen; the title and end panels stay clean. */
     function show(which) {
       title.classList.toggle('visible', which === 'title');
       win.classList.toggle('visible', which === 'win');
       lose.classList.toggle('visible', which === 'lose');
       hud.classList.toggle('visible', which === 'playing');
+      compass.classList.toggle('visible', which === 'playing');
       hint.classList.remove('visible');
     }
 
@@ -74,6 +82,13 @@
       setShards: function (n) {
         shardText.textContent = n + '/' + C.SHARD_TOTAL;
         shardText.classList.toggle('full', n >= C.SHARD_TOTAL);
+        if (n > lastShards) {
+          /* Restart the pulse animation on every pickup. */
+          shardText.classList.remove('pulse');
+          void shardText.offsetWidth;
+          shardText.classList.add('pulse');
+        }
+        lastShards = n;
       },
       setTimer: function (seconds) {
         timerText.textContent = formatTime(seconds);
@@ -87,6 +102,22 @@
         for (var i = 0; i < slots.length; i++) {
           slots[i].classList.toggle('active', i === index);
         }
+      },
+      /* angle: radians from straight ahead, positive turning right. */
+      setCompass: function (angle, distance) {
+        needle.style.transform = 'rotate(' + angle + 'rad)';
+        compassDist.textContent = Math.round(distance) + ' m';
+      },
+      hideCompass: function () {
+        compass.classList.remove('visible');
+      },
+      setWinStats: function (secondsLeft, flips) {
+        winStats.textContent = formatTime(secondsLeft) + ' left on the clock  \u00b7  ' +
+          flips + (flips === 1 ? ' gravity flip' : ' gravity flips');
+      },
+      setLoseStats: function (shards, flips) {
+        loseStats.textContent = shards + '/' + C.SHARD_TOTAL + ' Sun Shards gathered  \u00b7  ' +
+          flips + (flips === 1 ? ' gravity flip' : ' gravity flips');
       },
       setLost: function (reason) {
         loseReason.textContent = reason;
